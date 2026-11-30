@@ -10,7 +10,6 @@ import org.lwjgl.glfw.GLFW;
 
 public final class MultiMCSyncClient implements ClientModInitializer {
     private static KeyMapping toggleKey;
-    private static boolean enabled;
 
     @Override
     public void onInitializeClient() {
@@ -23,7 +22,6 @@ public final class MultiMCSyncClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (toggleKey.consumeClick()) {
                 SyncNetwork.toggleRole();
-                enabled = SyncNetwork.isHost() || SyncNetwork.isFollower();
                 if (client.player != null) {
                     String role = SyncNetwork.isHost() ? "ВЕДУЩЕЕ ОКНО"
                         : SyncNetwork.isFollower() ? "ПОВТОРЯЮЩЕЕ ОКНО" : "ВЫКЛ";
@@ -34,17 +32,15 @@ public final class MultiMCSyncClient implements ClientModInitializer {
                 }
             }
 
-            if (client.player == null || client.level == null) return;
+            if (client.player == null || client.level == null) {
+                SyncNetwork.applyPendingState(client);
+                return;
+            }
 
             if (SyncNetwork.isHost()) {
                 SyncNetwork.publishLocalState(client);
-            } else if (SyncNetwork.isFollower()) {
-                SyncNetwork.applyPendingState(client);
             }
+            SyncNetwork.applyPendingState(client);
         });
-    }
-
-    static boolean isEnabled() {
-        return enabled;
     }
 }
