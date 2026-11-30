@@ -191,7 +191,7 @@ public final class SyncNetwork {
     private static void clickOnPress(KeyMapping key, SyncState state, String name) {
         boolean down = Boolean.TRUE.equals(state.keys.get(name));
         boolean wasDown = Boolean.TRUE.equals(previousKeys.put(name, down));
-        if (down && !wasDown) key.click();
+        if (down && !wasDown) KeyMapping.click(key.getKey());
     }
 
     private static final Map<String, Boolean> previousKeys = new LinkedHashMap<>();
