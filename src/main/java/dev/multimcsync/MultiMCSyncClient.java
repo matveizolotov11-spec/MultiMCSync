@@ -2,7 +2,7 @@ package dev.multimcsync;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -13,7 +13,7 @@ public final class MultiMCSyncClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+        toggleKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
             "key.multimcsync.toggle",
             GLFW.GLFW_KEY_F6,
             KeyMapping.Category.MISC
@@ -25,7 +25,7 @@ public final class MultiMCSyncClient implements ClientModInitializer {
                 if (client.player != null) {
                     String role = SyncNetwork.isHost() ? "ВЕДУЩЕЕ ОКНО"
                         : SyncNetwork.isFollower() ? "ПОВТОРЯЮЩЕЕ ОКНО" : "ВЫКЛ";
-                    client.player.displayClientMessage(
+                    client.gui.hud.setOverlayMessage(
                         Component.literal("MultiMCSync: " + role),
                         true
                     );
