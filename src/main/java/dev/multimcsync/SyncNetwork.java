@@ -1,21 +1,19 @@
 package dev.multimcsync;
 
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
-import net.minecraft.client.KeyMapping;
 
 import java.io.*;
 import java.net.*;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Localhost-only transport. F6 starts/stops the leader. Follower windows
- * connect to 127.0.0.1:39126 using the same F6 key.
- *
- * NOTE: this initial 26.2 port deliberately isolates the transport from
- * Minecraft input injection. See README for the remaining implementation work.
+ * Synchronizes input between Minecraft instances on this computer only.
+ * Start the host instance first with F6, then press F6 in each follower.
  */
 public final class SyncNetwork {
     private static final int PORT = 39126;
@@ -24,7 +22,8 @@ public final class SyncNetwork {
     private static volatile SyncState latest = new SyncState();
     private static volatile ServerSocket server;
     private static volatile Socket followerSocket;
-    private static volatile DataOutputStream followerOut;
+    private static volatile boolean appliedOnClient;
+
     private static final ExecutorService IO = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "MultiMCSync-Net");
         t.setDaemon(true);
@@ -41,12 +40,15 @@ public final class SyncNetwork {
             stop();
             return;
         }
+
+        // Follower instances connect to the host. If no host exists yet,
+        // this instance becomes the host; therefore start the main window first.
         try {
-            followerSocket = new Socket();
-            followerSocket.connect(new InetSocketAddress("127.0.0.1", PORT), 800);
-            followerOut = new DataOutputStream(new BufferedOutputStream(followerSocket.getOutputStream()));
+            Socket socket = new Socket();
+            socket.connect(new InetSocketAddress("127.0.0.1", PORT), 800);
+            followerSocket = socket;
             FOLLOWER.set(true);
-            IO.submit(() -> readFollower(followerSocket));
+            IO.submit(() -> readFollower(socket));
         } catch (IOException noHost) {
             startHost();
         }
@@ -54,10 +56,13 @@ public final class SyncNetwork {
 
     private static void startHost() {
         try {
-            server = new ServerSocket(PORT, 20, InetAddress.getLoopbackAddress());
+            ServerSocket socket = new ServerSocket();
+            socket.setReuseAddress(true);
+            socket.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT), 20);
+            server = socket;
             HOST.set(true);
-            IO.submit(() -> acceptLoop(server));
-        } catch (IOException e) {
+            IO.submit(() -> acceptLoop(socket));
+        } catch (IOException ignored) {
             HOST.set(false);
         }
     }
@@ -74,32 +79,38 @@ public final class SyncNetwork {
     }
 
     private static void writePeer(Socket peer) {
-        try (peer; DataOutputStream out = new DataOutputStream(new BufferedOutputStream(peer.getOutputStream()))) {
+        try (peer; DataOutputStream out =
+                 new DataOutputStream(new BufferedOutputStream(peer.getOutputStream()))) {
             while (HOST.get() && !peer.isClosed()) {
-                SyncState s = latest;
-                out.writeFloat(s.yaw);
-                out.writeFloat(s.pitch);
-                out.writeInt(s.keys.size());
-                for (Map.Entry<String, Boolean> entry : s.keys.entrySet()) {
+                SyncState state = latest;
+                out.writeFloat(state.yaw);
+                out.writeFloat(state.pitch);
+                out.writeInt(state.keys.size());
+                for (Map.Entry<String, Boolean> entry : state.keys.entrySet()) {
                     out.writeUTF(entry.getKey());
                     out.writeBoolean(entry.getValue());
                 }
                 out.flush();
                 Thread.sleep(20);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            // A follower closing its window is normal.
+        }
     }
 
     private static void readFollower(Socket socket) {
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream()))) {
+        try (DataInputStream in =
+                 new DataInputStream(new BufferedInputStream(socket.getInputStream()))) {
             while (FOLLOWER.get() && !socket.isClosed()) {
-                SyncState s = new SyncState();
-                s.yaw = in.readFloat();
-                s.pitch = in.readFloat();
+                SyncState state = new SyncState();
+                state.yaw = in.readFloat();
+                state.pitch = in.readFloat();
                 int count = in.readInt();
                 if (count < 0 || count > 64) throw new IOException("Invalid key count");
-                for (int i = 0; i < count; i++) s.keys.put(in.readUTF(), in.readBoolean());
-                latest = s;
+                for (int i = 0; i < count; i++) {
+                    state.keys.put(in.readUTF(), in.readBoolean());
+                }
+                latest = state;
             }
         } catch (Exception ignored) {
             FOLLOWER.set(false);
@@ -108,33 +119,97 @@ public final class SyncNetwork {
 
     public static void publishLocalState(Minecraft client) {
         if (!HOST.get() || client.player == null) return;
-        SyncState s = new SyncState();
-        s.yaw = client.player.getYRot();
-        s.pitch = client.player.getXRot();
-        Options o = client.options;
-        put(s, "forward", o.keyUp);
-        put(s, "back", o.keyDown);
-        put(s, "left", o.keyLeft);
-        put(s, "right", o.keyRight);
-        put(s, "jump", o.keyJump);
-        put(s, "sneak", o.keyShift);
-        put(s, "sprint", o.keySprint);
-        put(s, "attack", o.keyAttack);
-        put(s, "use", o.keyUse);
-        put(s, "inventory", o.keyInventory);
-        put(s, "drop", o.keyDrop);
-        for (int i = 0; i < 9; i++) put(s, "slot" + i, o.keyHotbarSlots[i]);
-        latest = s;
+
+        SyncState state = new SyncState();
+        state.yaw = client.player.getYRot();
+        state.pitch = client.player.getXRot();
+        Options options = client.options;
+
+        put(state, "forward", options.keyUp);
+        put(state, "back", options.keyDown);
+        put(state, "left", options.keyLeft);
+        put(state, "right", options.keyRight);
+        put(state, "jump", options.keyJump);
+        put(state, "sneak", options.keyShift);
+        put(state, "sprint", options.keySprint);
+        put(state, "attack", options.keyAttack);
+        put(state, "use", options.keyUse);
+        put(state, "inventory", options.keyInventory);
+        put(state, "drop", options.keyDrop);
+
+        for (int i = 0; i < 9; i++) {
+            put(state, "slot" + i, options.keyHotbarSlots[i]);
+        }
+        latest = state;
     }
 
-    private static void put(SyncState s, String name, KeyMapping key) {
-        s.keys.put(name, key.isDown());
+    private static void put(SyncState state, String name, KeyMapping key) {
+        state.keys.put(name, key.isDown());
     }
 
+    /**
+     * Called on the Minecraft client thread every tick. Held actions are
+     * mirrored continuously; one-shot actions are emitted only on a rising edge.
+     */
     public static void applyPendingState(Minecraft client) {
-        // Input injection is intentionally left disabled until 26.2's
-        // KeyMapping API is verified against the exact game build.
-        // This avoids silently leaving synthetic keys stuck after disconnect.
+        if (!FOLLOWER.get() || client.player == null || client.options == null) {
+            if (appliedOnClient && client.options != null) {
+                releaseAll(client.options);
+                appliedOnClient = false;
+            }
+            return;
+        }
+
+        SyncState state = latest;
+        Options options = client.options;
+
+        hold(options.keyUp, state, "forward");
+        hold(options.keyDown, state, "back");
+        hold(options.keyLeft, state, "left");
+        hold(options.keyRight, state, "right");
+        hold(options.keyJump, state, "jump");
+        hold(options.keyShift, state, "sneak");
+        hold(options.keySprint, state, "sprint");
+        hold(options.keyAttack, state, "attack");
+        hold(options.keyUse, state, "use");
+
+        clickOnPress(options.keyInventory, state, "inventory");
+        clickOnPress(options.keyDrop, state, "drop");
+        for (int i = 0; i < 9; i++) {
+            clickOnPress(options.keyHotbarSlots[i], state, "slot" + i);
+        }
+
+        client.player.setYRot(state.yaw);
+        client.player.setXRot(state.pitch);
+        appliedOnClient = true;
+    }
+
+    private static void hold(KeyMapping key, SyncState state, String name) {
+        key.setDown(Boolean.TRUE.equals(state.keys.get(name)));
+    }
+
+    private static void clickOnPress(KeyMapping key, SyncState state, String name) {
+        boolean down = Boolean.TRUE.equals(state.keys.get(name));
+        boolean wasDown = Boolean.TRUE.equals(previousKeys.put(name, down));
+        if (down && !wasDown) key.click();
+    }
+
+    private static final Map<String, Boolean> previousKeys = new LinkedHashMap<>();
+
+    private static void releaseAll(Options options) {
+        options.keyUp.setDown(false);
+        options.keyDown.setDown(false);
+        options.keyLeft.setDown(false);
+        options.keyRight.setDown(false);
+        options.keyJump.setDown(false);
+        options.keyShift.setDown(false);
+        options.keySprint.setDown(false);
+        options.keyAttack.setDown(false);
+        options.keyUse.setDown(false);
+        options.keyInventory.setDown(false);
+        options.keyDrop.setDown(false);
+        for (KeyMapping key : options.keyHotbarSlots) key.setDown(false);
+        previousKeys.clear();
     }
 
     public static synchronized void stop() {
@@ -144,7 +219,6 @@ public final class SyncNetwork {
         try { if (followerSocket != null) followerSocket.close(); } catch (IOException ignored) {}
         server = null;
         followerSocket = null;
-        followerOut = null;
         latest = new SyncState();
     }
 }
