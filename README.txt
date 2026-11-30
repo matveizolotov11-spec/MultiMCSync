@@ -15,7 +15,7 @@ The host sends its view direction and these controls to followers: WASD, jump, s
 
 - Log in manually in every Minecraft instance. This mod does not handle passwords, account creation, or CAPTCHA.
 - The connection listens only on 127.0.0.1 and is not exposed to the network.
-- Chat messages, commands, mouse cursor movement, and GUI clicks are not synchronized.
+- Outgoing chat messages and commands from the host are forwarded to connected followers. Each follower sends them using its own logged-in account. Mouse cursor movement and GUI clicks are not synchronized.
 - Join the same server/world manually in every instance before enabling sync.
 - Start the host before enabling followers.
 - Target: Minecraft 26.2, Fabric Loader 0.19.3, Fabric API 0.161.0+26.2, Java 25.
