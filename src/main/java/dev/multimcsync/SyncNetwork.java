@@ -3,6 +3,7 @@ package dev.multimcsync;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 
 import java.io.*;
 import java.net.*;
@@ -191,7 +192,7 @@ public final class SyncNetwork {
     private static void clickOnPress(KeyMapping key, SyncState state, String name) {
         boolean down = Boolean.TRUE.equals(state.keys.get(name));
         boolean wasDown = Boolean.TRUE.equals(previousKeys.put(name, down));
-        if (down && !wasDown) KeyMapping.click(key.getKey());
+        if (down && !wasDown) KeyMapping.click(KeyMappingHelper.getBoundKeyOf(key));
     }
 
     private static final Map<String, Boolean> previousKeys = new LinkedHashMap<>();
