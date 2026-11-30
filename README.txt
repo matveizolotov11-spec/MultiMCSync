@@ -21,3 +21,6 @@ The host sends its view direction and these controls to followers: WASD, jump, s
 - Target: Minecraft 26.2, Fabric Loader 0.19.3, Fabric API 0.161.0+26.2, Java 25.
 
 GitHub Actions builds the JAR on every push to main and publishes it in Releases.
+
+
+Build automation was added in `.github/workflows/build.yml`.
