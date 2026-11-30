@@ -1,37 +1,23 @@
-MultiMCSync — Minecraft 26.2 / Fabric
-=====================================
+# MultiMCSync — Minecraft 26.2 Fabric
 
-This is a 26.2-targeted PORT SCAFFOLD, not a finished playable mod/JAR.
+Client-side input synchronization between Minecraft instances running on the same computer.
 
-Build target:
-- Minecraft 26.2
-- Fabric Loader 0.19.3
-- Fabric API 0.161.0+26.2
-- Fabric Loom 1.17.13
-- Gradle 9.5.1
-- Java 25
+## Controls
 
-Intended use:
-1. You launch every Minecraft instance manually and sign in yourself.
-2. Install this mod in every instance.
-3. Press F6 in the leader window; follower windows should join the local sync session.
-4. F6 again stops the session.
+1. Start the main Minecraft instance and join a world/server.
+2. Press F6 in the main instance. It becomes the host.
+3. Start each additional Minecraft instance, join the same server, and press F6 in each one. They connect as followers.
+4. Press F6 again in an instance to stop synchronization for that instance.
 
-Current implementation status:
-- F6 key is registered.
-- A localhost TCP host/follower transport is scaffolded (port 39126).
-- Leader state sampling is scaffolded for movement, jump, sneak, sprint, attack,
-  use, inventory, drop, hotbar keys, and player yaw/pitch.
-- Follower-side key injection is NOT implemented yet.
-- Chat/command forwarding is NOT implemented yet.
-- Mouse clicks, inventory drag/drop, text entry, and GUI interactions are NOT implemented yet.
-- The transport currently needs role-toggle wiring and runtime/build verification.
+The host sends its view direction and these controls to followers: WASD, jump, sneak, sprint, attack, use item, inventory, drop, and hotbar slots 1–9.
 
-Therefore this archive must not be installed as if it were a completed mod.
-It is the version-correct starting project for the 26.2 port. A successful
-Gradle build and in-game multi-instance test are still required before a JAR
-can honestly be called ready.
+## Important
 
-Security:
-- Networking binds to loopback only (127.0.0.1); it is not exposed to LAN.
-- The mod does not store or transmit Microsoft passwords and does not solve CAPTCHAs.
+- Log in manually in every Minecraft instance. This mod does not handle passwords, account creation, or CAPTCHA.
+- The connection listens only on 127.0.0.1 and is not exposed to the network.
+- Chat messages, commands, mouse cursor movement, and GUI clicks are not synchronized.
+- Join the same server/world manually in every instance before enabling sync.
+- Start the host before enabling followers.
+- Target: Minecraft 26.2, Fabric Loader 0.19.3, Fabric API 0.161.0+26.2, Java 25.
+
+GitHub Actions builds the JAR on every push to main and publishes it in Releases.
