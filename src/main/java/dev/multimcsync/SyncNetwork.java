@@ -3,6 +3,10 @@ package dev.multimcsync;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 
 import java.io.*;
@@ -18,6 +22,11 @@ public final class SyncNetwork {
     private static final int MAX_FOLLOWERS = 55;
     private static final byte STATE_FRAME = 0;
     private static final byte MESSAGE_FRAME = 1;
+    private static final byte SCREEN_INPUT_FRAME = 2;
+    private static final byte MOUSE_CLICK = 0;
+    private static final byte MOUSE_RELEASE = 1;
+    private static final byte MOUSE_DRAG = 2;
+    private static final byte MOUSE_SCROLL = 3;
     private static final AtomicBoolean HOST = new AtomicBoolean(false);
     private static final AtomicBoolean FOLLOWER = new AtomicBoolean(false);
     private static final AtomicBoolean DISCOVERY_STARTED = new AtomicBoolean(false);
@@ -28,6 +37,7 @@ public final class SyncNetwork {
 
     private static final CopyOnWriteArrayList<Peer> peers = new CopyOnWriteArrayList<>();
     private static final ConcurrentLinkedQueue<ForwardedMessage> incomingMessages = new ConcurrentLinkedQueue<>();
+    private static final ConcurrentLinkedQueue<ScreenInput> incomingScreenInputs = new ConcurrentLinkedQueue<>();
     private static final ExecutorService IO = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "MultiMCSync-Net");
         t.setDaemon(true);
@@ -129,6 +139,17 @@ public final class SyncNetwork {
                         out.writeBoolean(message.command);
                         out.writeUTF(message.content);
                     }
+                    ScreenInput input;
+                    while ((input = peer.screenInputs.poll()) != null) {
+                        out.writeByte(SCREEN_INPUT_FRAME);
+                        out.writeByte(input.action);
+                        out.writeDouble(input.x);
+                        out.writeDouble(input.y);
+                        out.writeInt(input.button);
+                        out.writeInt(input.modifiers);
+                        out.writeDouble(input.dx);
+                        out.writeDouble(input.dy);
+                    }
                     out.flush();
                 }
                 Thread.sleep(20);
@@ -156,6 +177,20 @@ public final class SyncNetwork {
                     boolean command = in.readBoolean();
                     String content = in.readUTF();
                     if (content.length() <= 256) incomingMessages.add(new ForwardedMessage(command, content));
+                } else if (frame == SCREEN_INPUT_FRAME) {
+                    byte action = in.readByte();
+                    double x = in.readDouble();
+                    double y = in.readDouble();
+                    int button = in.readInt();
+                    int modifiers = in.readInt();
+                    double dx = in.readDouble();
+                    double dy = in.readDouble();
+                    if (action >= MOUSE_CLICK && action <= MOUSE_SCROLL
+                        && Double.isFinite(x) && Double.isFinite(y)
+                        && Math.abs(x) <= 2 && Math.abs(y) <= 2
+                        && Double.isFinite(dx) && Double.isFinite(dy)) {
+                        incomingScreenInputs.add(new ScreenInput(action, x, y, button, modifiers, dx, dy));
+                    }
                 } else {
                     throw new IOException("Unknown frame type");
                 }
@@ -166,6 +201,16 @@ public final class SyncNetwork {
             FOLLOWER.set(false);
             if (followerSocket == socket) followerSocket = null;
         }
+    }
+
+    /** Forward a processed container-screen mouse event using normalized GUI coordinates. */
+    public static void publishScreenInput(byte action, Screen screen, double x, double y,
+                                          int button, int modifiers, double dx, double dy) {
+        if (!HOST.get() || !(screen instanceof AbstractContainerScreen<?>)
+            || screen.width <= 0 || screen.height <= 0) return;
+        ScreenInput input = new ScreenInput(action, x / screen.width, y / screen.height,
+            button, modifiers, dx / screen.width, dy / screen.height);
+        for (Peer peer : peers) peer.screenInputs.add(input);
     }
 
     /** Called by Fabric chat/command events in the host instance. */
@@ -220,6 +265,7 @@ public final class SyncNetwork {
             }
         }
 
+        applyPendingScreenInputs(client);
         SyncState state = latest;
         Options options = client.options;
         hold(options.keyUp, state, "forward");
@@ -240,6 +286,26 @@ public final class SyncNetwork {
         client.player.setYRot(state.yaw);
         client.player.setXRot(state.pitch);
         appliedOnClient = true;
+    }
+
+    private static void applyPendingScreenInputs(Minecraft client) {
+        Screen screen = client.gui.screen();
+        if (!(screen instanceof AbstractContainerScreen<?>)) return;
+        ScreenInput input;
+        while ((input = incomingScreenInputs.poll()) != null) {
+            double x = input.x * screen.width;
+            double y = input.y * screen.height;
+            MouseButtonEvent event = new MouseButtonEvent(x, y,
+                new MouseButtonInfo(input.button, input.modifiers));
+            switch (input.action) {
+                case MOUSE_CLICK -> screen.mouseClicked(event, false);
+                case MOUSE_RELEASE -> screen.mouseReleased(event);
+                case MOUSE_DRAG -> screen.mouseDragged(event,
+                    input.dx * screen.width, input.dy * screen.height);
+                case MOUSE_SCROLL -> screen.mouseScrolled(x, y, input.dx, input.dy);
+                default -> { }
+            }
+        }
     }
 
     private static void hold(KeyMapping key, SyncState state, String name) {
@@ -281,6 +347,7 @@ public final class SyncNetwork {
         }
         peers.clear();
         incomingMessages.clear();
+        incomingScreenInputs.clear();
         server = null;
         followerSocket = null;
         latest = new SyncState();
@@ -289,8 +356,10 @@ public final class SyncNetwork {
     private static final class Peer {
         final Socket socket;
         final ConcurrentLinkedQueue<ForwardedMessage> messages = new ConcurrentLinkedQueue<>();
+        final ConcurrentLinkedQueue<ScreenInput> screenInputs = new ConcurrentLinkedQueue<>();
         Peer(Socket socket) { this.socket = socket; }
     }
 
     private record ForwardedMessage(boolean command, String content) {}
+    private record ScreenInput(byte action, double x, double y, int button, int modifiers, double dx, double dy) {}
 }
