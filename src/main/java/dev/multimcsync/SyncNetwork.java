@@ -1,28 +1,25 @@
 package dev.multimcsync;
 
-import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 
 import java.io.*;
 import java.net.*;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * Synchronizes input and outgoing chat/commands between local Minecraft instances.
- */
+/** Synchronizes input and outgoing chat/commands between local Minecraft instances. */
 public final class SyncNetwork {
     private static final int PORT = 39126;
+    private static final int MAX_FOLLOWERS = 55;
     private static final byte STATE_FRAME = 0;
     private static final byte MESSAGE_FRAME = 1;
     private static final AtomicBoolean HOST = new AtomicBoolean(false);
     private static final AtomicBoolean FOLLOWER = new AtomicBoolean(false);
+    private static final AtomicBoolean DISCOVERY_STARTED = new AtomicBoolean(false);
     private static volatile SyncState latest = new SyncState();
     private static volatile ServerSocket server;
     private static volatile Socket followerSocket;
@@ -40,29 +37,51 @@ public final class SyncNetwork {
 
     public static boolean isHost() { return HOST.get(); }
     public static boolean isFollower() { return FOLLOWER.get(); }
+    public static int followerCount() { return peers.size(); }
 
+    /** Starts background discovery in every game instance. Followers join automatically once a host appears. */
+    public static void startAutoDiscovery() {
+        if (!DISCOVERY_STARTED.compareAndSet(false, true)) return;
+        IO.submit(() -> {
+            while (true) {
+                if (!HOST.get() && !FOLLOWER.get()) {
+                    Socket socket = new Socket();
+                    try {
+                        socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT), 350);
+                        socket.setTcpNoDelay(true);
+                        if (!HOST.get() && FOLLOWER.compareAndSet(false, true)) {
+                            followerSocket = socket;
+                            IO.submit(() -> readFollower(socket));
+                        } else {
+                            socket.close();
+                        }
+                    } catch (IOException ignored) {
+                        try { socket.close(); } catch (IOException ignoredAgain) {}
+                    }
+                }
+                try { Thread.sleep(500); } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        });
+    }
+
+    /** F6 is used only in the chosen leader window. Followers join without pressing F6. */
     public static synchronized void toggleRole() {
-        if (HOST.get() || FOLLOWER.get()) {
+        if (HOST.get()) {
             stop();
             return;
         }
-
-        try {
-            Socket socket = new Socket();
-            socket.connect(new InetSocketAddress("127.0.0.1", PORT), 800);
-            followerSocket = socket;
-            FOLLOWER.set(true);
-            IO.submit(() -> readFollower(socket));
-        } catch (IOException noHost) {
-            startHost();
-        }
+        if (FOLLOWER.get()) return;
+        startHost();
     }
 
     private static void startHost() {
         try {
             ServerSocket socket = new ServerSocket();
             socket.setReuseAddress(true);
-            socket.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT), 20);
+            socket.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), PORT), MAX_FOLLOWERS);
             server = socket;
             HOST.set(true);
             IO.submit(() -> acceptLoop(socket));
@@ -74,7 +93,13 @@ public final class SyncNetwork {
     private static void acceptLoop(ServerSocket socket) {
         while (HOST.get() && !socket.isClosed()) {
             try {
-                Peer peer = new Peer(socket.accept());
+                Socket accepted = socket.accept();
+                accepted.setTcpNoDelay(true);
+                if (peers.size() >= MAX_FOLLOWERS) {
+                    accepted.close();
+                    continue;
+                }
+                Peer peer = new Peer(accepted);
                 peers.add(peer);
                 IO.submit(() -> writePeer(peer));
             } catch (IOException e) {
@@ -86,7 +111,6 @@ public final class SyncNetwork {
     private static void writePeer(Peer peer) {
         try (peer.socket;
              DataOutputStream out = new DataOutputStream(new BufferedOutputStream(peer.socket.getOutputStream()))) {
-            peer.out = out;
             while (HOST.get() && !peer.socket.isClosed()) {
                 SyncState state = latest;
                 synchronized (out) {
@@ -125,9 +149,7 @@ public final class SyncNetwork {
                     state.pitch = in.readFloat();
                     int count = in.readInt();
                     if (count < 0 || count > 64) throw new IOException("Invalid key count");
-                    for (int i = 0; i < count; i++) {
-                        state.keys.put(in.readUTF(), in.readBoolean());
-                    }
+                    for (int i = 0; i < count; i++) state.keys.put(in.readUTF(), in.readBoolean());
                     latest = state;
                 } else if (frame == MESSAGE_FRAME) {
                     boolean command = in.readBoolean();
@@ -138,7 +160,10 @@ public final class SyncNetwork {
                 }
             }
         } catch (Exception ignored) {
+            // Discovery loop reconnects this instance automatically.
+        } finally {
             FOLLOWER.set(false);
+            if (followerSocket == socket) followerSocket = null;
         }
     }
 
@@ -151,7 +176,6 @@ public final class SyncNetwork {
 
     public static void publishLocalState(Minecraft client) {
         if (!HOST.get() || client.player == null) return;
-
         SyncState state = new SyncState();
         state.yaw = client.player.getYRot();
         state.pitch = client.player.getXRot();
@@ -168,7 +192,7 @@ public final class SyncNetwork {
         put(state, "use", options.keyUse);
         put(state, "inventory", options.keyInventory);
         put(state, "drop", options.keyDrop);
-
+        put(state, "pick", options.keyPickItem);
         for (int i = 0; i < 9; i++) put(state, "slot" + i, options.keyHotbarSlots[i]);
         latest = state;
     }
@@ -208,8 +232,10 @@ public final class SyncNetwork {
         hold(options.keyUse, state, "use");
         clickOnPress(options.keyInventory, state, "inventory");
         clickOnPress(options.keyDrop, state, "drop");
+        clickOnPress(options.keyPickItem, state, "pick");
         for (int i = 0; i < 9; i++) clickOnPress(options.keyHotbarSlots[i], state, "slot" + i);
 
+        // Camera rotation is the captured mouse movement; attack/use/pick mirror mouse buttons.
         client.player.setYRot(state.yaw);
         client.player.setXRot(state.pitch);
         appliedOnClient = true;
@@ -222,7 +248,7 @@ public final class SyncNetwork {
     private static void clickOnPress(KeyMapping key, SyncState state, String name) {
         boolean down = Boolean.TRUE.equals(state.keys.get(name));
         boolean wasDown = Boolean.TRUE.equals(previousKeys.put(name, down));
-        if (down && !wasDown) KeyMapping.click(KeyMappingHelper.getBoundKeyOf(key));
+        if (down && !wasDown) KeyMapping.click(key.getKey());
     }
 
     private static final Map<String, Boolean> previousKeys = new LinkedHashMap<>();
@@ -239,6 +265,7 @@ public final class SyncNetwork {
         options.keyUse.setDown(false);
         options.keyInventory.setDown(false);
         options.keyDrop.setDown(false);
+        options.keyPickItem.setDown(false);
         for (KeyMapping key : options.keyHotbarSlots) key.setDown(false);
         previousKeys.clear();
     }
@@ -261,7 +288,6 @@ public final class SyncNetwork {
     private static final class Peer {
         final Socket socket;
         final ConcurrentLinkedQueue<ForwardedMessage> messages = new ConcurrentLinkedQueue<>();
-        volatile DataOutputStream out;
         Peer(Socket socket) { this.socket = socket; }
     }
 
