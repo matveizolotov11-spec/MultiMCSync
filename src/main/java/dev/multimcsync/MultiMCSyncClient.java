@@ -14,6 +14,7 @@ public final class MultiMCSyncClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        SyncNetwork.startAutoDiscovery();
         ClientSendMessageEvents.CHAT.register(message -> SyncNetwork.publishMessage(false, message));
         ClientSendMessageEvents.COMMAND.register(command -> SyncNetwork.publishMessage(true, command));
         toggleKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
@@ -26,12 +27,9 @@ public final class MultiMCSyncClient implements ClientModInitializer {
             while (toggleKey.consumeClick()) {
                 SyncNetwork.toggleRole();
                 if (client.player != null) {
-                    String role = SyncNetwork.isHost() ? "ВЕДУЩЕЕ ОКНО"
-                        : SyncNetwork.isFollower() ? "ПОВТОРЯЮЩЕЕ ОКНО" : "ВЫКЛ";
-                    client.gui.hud.setOverlayMessage(
-                        Component.literal("MultiMCSync: " + role),
-                        true
-                    );
+                    String role = SyncNetwork.isHost() ? "ГЛАВНОЕ ОКНО"
+                        : SyncNetwork.isFollower() ? "ПОДКЛЮЧЕНО К ГЛАВНОМУ" : "ПОИСК ГЛАВНОГО";
+                    client.gui.hud.setOverlayMessage(Component.literal("MultiMCSync: " + role), true);
                 }
             }
 
@@ -40,9 +38,7 @@ public final class MultiMCSyncClient implements ClientModInitializer {
                 return;
             }
 
-            if (SyncNetwork.isHost()) {
-                SyncNetwork.publishLocalState(client);
-            }
+            if (SyncNetwork.isHost()) SyncNetwork.publishLocalState(client);
             SyncNetwork.applyPendingState(client);
         });
     }
