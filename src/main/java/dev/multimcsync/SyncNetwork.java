@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Synchronizes input and outgoing chat/commands between local Minecraft instances. */
 public final class SyncNetwork {
     private static final int PORT = 39126;
-    private static final int MAX_FOLLOWERS = 55;
+    private static final int MAX_FOLLOWERS = 54; // 1 host + 54 followers = 55 game instances
     private static final byte STATE_FRAME = 0;
     private static final byte MESSAGE_FRAME = 1;
     private static final byte SCREEN_INPUT_FRAME = 2;
