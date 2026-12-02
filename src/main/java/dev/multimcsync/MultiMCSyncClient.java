@@ -68,6 +68,10 @@ public final class MultiMCSyncClient implements ClientModInitializer {
             KeyMapping.Category.MISC
         ));
 
+        // Apply the leader's controls at the start of the tick, before vanilla
+        // calculates movement and processes the player's actions.
+        ClientTickEvents.START_CLIENT_TICK.register(SyncNetwork::applyPendingState);
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (toggleKey.consumeClick()) {
                 SyncNetwork.toggleRole();
@@ -78,13 +82,9 @@ public final class MultiMCSyncClient implements ClientModInitializer {
                 }
             }
 
-            if (client.player == null || client.level == null) {
-                SyncNetwork.applyPendingState(client);
-                return;
+            if (client.player != null && client.level != null && SyncNetwork.isHost()) {
+                SyncNetwork.publishLocalState(client);
             }
-
-            if (SyncNetwork.isHost()) SyncNetwork.publishLocalState(client);
-            SyncNetwork.applyPendingState(client);
         });
     }
 }
