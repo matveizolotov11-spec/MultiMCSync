@@ -129,6 +129,7 @@ public final class SyncNetwork {
                     out.writeByte(STATE_FRAME);
                     out.writeFloat(state.yaw);
                     out.writeFloat(state.pitch);
+                    out.writeInt(state.selectedSlot);
                     out.writeInt(state.keys.size());
                     for (Map.Entry<String, Boolean> entry : state.keys.entrySet()) {
                         out.writeUTF(entry.getKey());
@@ -170,6 +171,7 @@ public final class SyncNetwork {
                     SyncState state = new SyncState();
                     state.yaw = in.readFloat();
                     state.pitch = in.readFloat();
+                    state.selectedSlot = Math.max(0, Math.min(8, in.readInt()));
                     int count = in.readInt();
                     if (count < 0 || count > 64) throw new IOException("Invalid key count");
                     for (int i = 0; i < count; i++) state.keys.put(in.readUTF(), in.readBoolean());
@@ -228,6 +230,7 @@ public final class SyncNetwork {
         SyncState state = new SyncState();
         state.yaw = client.player.getYRot();
         state.pitch = client.player.getXRot();
+        state.selectedSlot = client.player.getInventory().getSelectedSlot();
         Options options = client.options;
 
         if (!focused) {
@@ -258,7 +261,7 @@ public final class SyncNetwork {
     /** Must be called on the Minecraft client thread. */
     public static void applyPendingState(Minecraft client) {
         boolean focused = GLFW.glfwGetWindowAttrib(GLFW.glfwGetCurrentContext(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
-        if (!FOLLOWER.get() || client.player == null || client.options == null || focused) {
+        if (!FOLLOWER.get() || client.player == null || client.options == null) {
             if (appliedOnClient && client.options != null) {
                 releaseAll(client.options);
                 appliedOnClient = false;
@@ -291,9 +294,10 @@ public final class SyncNetwork {
         clickOnPress(options.keyPickItem, state, "pick");
         for (int i = 0; i < 9; i++) clickOnPress(options.keyHotbarSlots[i], state, "slot" + i);
 
-        // Camera rotation is the captured mouse movement; attack/use/pick mirror mouse buttons.
+        // Camera angles and selected hotbar slot are authoritative from the leader.
         client.player.setYRot(state.yaw);
         client.player.setXRot(state.pitch);
+        client.player.getInventory().setSelectedSlot(state.selectedSlot);
         appliedOnClient = true;
     }
 
