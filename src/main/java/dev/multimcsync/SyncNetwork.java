@@ -146,6 +146,9 @@ public final class SyncNetwork {
                     ScreenInput input;
                     while ((input = peer.screenInputs.poll()) != null) {
                         out.writeByte(SCREEN_INPUT_FRAME);
+                        out.writeUTF(input.screenClass);
+                        out.writeUTF(input.title);
+                        out.writeInt(input.slotCount);
                         out.writeByte(input.action);
                         out.writeDouble(input.x);
                         out.writeDouble(input.y);
@@ -183,6 +186,9 @@ public final class SyncNetwork {
                     String content = in.readUTF();
                     if (content.length() <= 256) incomingMessages.add(new ForwardedMessage(command, content));
                 } else if (frame == SCREEN_INPUT_FRAME) {
+                    String screenClass = in.readUTF();
+                    String title = in.readUTF();
+                    int slotCount = in.readInt();
                     byte action = in.readByte();
                     double x = in.readDouble();
                     double y = in.readDouble();
@@ -194,7 +200,11 @@ public final class SyncNetwork {
                         && Double.isFinite(x) && Double.isFinite(y)
                         && Math.abs(x) <= 2 && Math.abs(y) <= 2
                         && Double.isFinite(dx) && Double.isFinite(dy)) {
-                        incomingScreenInputs.add(new ScreenInput(action, x, y, button, modifiers, dx, dy));
+                        if (screenClass.length() <= 256 && title.length() <= 256 && slotCount >= 0 && slotCount <= 512
+                            && incomingScreenInputs.size() < 256) {
+                            incomingScreenInputs.add(new ScreenInput(screenClass, title, slotCount,
+                                action, x, y, button, modifiers, dx, dy, System.nanoTime()));
+                        }
                     }
                 } else {
                     throw new IOException("Unknown frame type");
@@ -211,10 +221,13 @@ public final class SyncNetwork {
     /** Forward a processed container-screen mouse event using normalized GUI coordinates. */
     public static void publishScreenInput(byte action, Screen screen, double x, double y,
                                           int button, int modifiers, double dx, double dy) {
+        Minecraft client = Minecraft.getInstance();
         if (!HOST.get() || !(screen instanceof AbstractContainerScreen<?>)
-            || screen.width <= 0 || screen.height <= 0) return;
-        ScreenInput input = new ScreenInput(action, x / screen.width, y / screen.height,
-            button, modifiers, dx / screen.width, dy / screen.height);
+            || screen.width <= 0 || screen.height <= 0 || client.player == null) return;
+        int slotCount = client.player.containerMenu.slots.size();
+        ScreenInput input = new ScreenInput(screen.getClass().getName(), screen.getTitle().getString(),
+            slotCount, action, x / screen.width, y / screen.height, button, modifiers,
+            dx / screen.width, dy / screen.height, System.nanoTime());
         for (Peer peer : peers) peer.screenInputs.add(input);
     }
 
@@ -305,11 +318,23 @@ public final class SyncNetwork {
 
     private static void applyPendingScreenInputs(Minecraft client) {
         Screen screen = client.gui.screen();
-        if (!(screen instanceof AbstractContainerScreen<?>)) return;
+        if (!(screen instanceof AbstractContainerScreen<?>) || client.player == null) return;
+        int localSlotCount = client.player.containerMenu.slots.size();
+        String localClass = screen.getClass().getName();
+        String localTitle = screen.getTitle().getString();
         ScreenInput input;
         applyingRemoteInput = true;
         try {
-            while ((input = incomingScreenInputs.poll()) != null) {
+            while ((input = incomingScreenInputs.peek()) != null) {
+                // Do not replay a click into a different menu. Custom server menus can
+                // open at different times on each instance; wait briefly for a match.
+                if (System.nanoTime() - input.receivedAtNanos > TimeUnit.SECONDS.toNanos(2)) {
+                    incomingScreenInputs.poll();
+                    continue;
+                }
+                if (!input.screenClass.equals(localClass) || !input.title.equals(localTitle)
+                    || input.slotCount != localSlotCount) return;
+                incomingScreenInputs.poll();
                 double x = input.x * screen.width;
                 double y = input.y * screen.height;
                 MouseButtonEvent event = new MouseButtonEvent(x, y,
@@ -381,5 +406,7 @@ public final class SyncNetwork {
     }
 
     private record ForwardedMessage(boolean command, String content) {}
-    private record ScreenInput(byte action, double x, double y, int button, int modifiers, double dx, double dy) {}
+    private record ScreenInput(String screenClass, String title, int slotCount, byte action,
+                               double x, double y, int button, int modifiers, double dx, double dy,
+                               long receivedAtNanos) {}
 }
