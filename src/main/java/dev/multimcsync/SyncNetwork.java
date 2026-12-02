@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.lwjgl.glfw.GLFW;
 
 /** Synchronizes input and outgoing chat/commands between local Minecraft instances. */
 public final class SyncNetwork {
@@ -222,10 +223,17 @@ public final class SyncNetwork {
 
     public static void publishLocalState(Minecraft client) {
         if (!HOST.get() || client.player == null) return;
+        // Release mirrored controls whenever this host window is not focused.
+        boolean focused = GLFW.glfwGetWindowAttrib(client.getWindow().getWindow(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
         SyncState state = new SyncState();
         state.yaw = client.player.getYRot();
         state.pitch = client.player.getXRot();
         Options options = client.options;
+
+        if (!focused) {
+            latest = state;
+            return;
+        }
 
         put(state, "forward", options.keyUp);
         put(state, "back", options.keyDown);
@@ -249,7 +257,8 @@ public final class SyncNetwork {
 
     /** Must be called on the Minecraft client thread. */
     public static void applyPendingState(Minecraft client) {
-        if (!FOLLOWER.get() || client.player == null || client.options == null) {
+        boolean focused = GLFW.glfwGetWindowAttrib(client.getWindow().getWindow(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
+        if (!FOLLOWER.get() || client.player == null || client.options == null || focused) {
             if (appliedOnClient && client.options != null) {
                 releaseAll(client.options);
                 appliedOnClient = false;
