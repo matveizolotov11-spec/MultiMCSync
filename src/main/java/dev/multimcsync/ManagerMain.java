@@ -177,9 +177,15 @@ public final class ManagerMain {
         prev.addActionListener(e -> { saveVisibleNicks(); if (page > 0) { page--; renderPage(); } });
         next.addActionListener(e -> { saveVisibleNicks(); if (page < pageCount() - 1) { page++; renderPage(); } });
         nav.add(prev); nav.add(pageLabel); nav.add(next);
+        JPanel bulk = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0)); bulk.setOpaque(false);
         JButton launchPage = button("Запустить эти 6", new Color(45, 125, 91));
         launchPage.addActionListener(e -> launchCurrentPage());
-        p.add(nav, BorderLayout.CENTER); p.add(launchPage, BorderLayout.EAST);
+        JButton launchAll = button("Запустить все 55", new Color(45, 125, 91));
+        launchAll.addActionListener(e -> launchAllAccounts());
+        JButton stopAll = button("Остановить все", new Color(133, 62, 69));
+        stopAll.addActionListener(e -> stopAllAccounts());
+        bulk.add(launchPage); bulk.add(launchAll); bulk.add(stopAll);
+        p.add(nav, BorderLayout.CENTER); p.add(bulk, BorderLayout.EAST);
         return p;
     }
 
@@ -308,7 +314,7 @@ public final class ManagerMain {
         saveVisibleNicks();
         final int end = Math.min((page + 1) * PAGE_SIZE, ACCOUNT_COUNT);
         final int[] cursor = {page * PAGE_SIZE};
-        javax.swing.Timer timer = new javax.swing.Timer(1200, null);
+        javax.swing.Timer timer = new javax.swing.Timer(4000, null);
         timer.addActionListener(event -> {
             while (cursor[0] < end) {
                 Account a = accounts[cursor[0]++];
@@ -318,6 +324,40 @@ public final class ManagerMain {
         });
         timer.setInitialDelay(0);
         timer.start();
+    }
+
+    private static void launchAllAccounts() {
+        saveVisibleNicks();
+        int answer = JOptionPane.showConfirmDialog(frame,
+                "Запустить последовательно до 55 отдельных клиентов Minecraft? Это может сильно нагрузить компьютер.",
+                "Запуск всех аккаунтов", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer != JOptionPane.YES_OPTION) return;
+        final int[] cursor = {0};
+        globalStatus.setText("Подготовка запуска аккаунтов…");
+        javax.swing.Timer timer = new javax.swing.Timer(6000, null);
+        timer.addActionListener(event -> {
+            while (cursor[0] < ACCOUNT_COUNT && accounts[cursor[0]].running()) cursor[0]++;
+            if (cursor[0] >= ACCOUNT_COUNT) {
+                timer.stop();
+                globalStatus.setText("Запуск завершён: проверь статусы аккаунтов");
+                return;
+            }
+            Account next = accounts[cursor[0]++];
+            saveNick(next);
+            launch(next);
+            globalStatus.setText("Запуск аккаунта " + cursor[0] + " из " + ACCOUNT_COUNT);
+        });
+        timer.setInitialDelay(0);
+        timer.start();
+    }
+
+    private static void stopAllAccounts() {
+        int answer = JOptionPane.showConfirmDialog(frame,
+                "Остановить все процессы Minecraft, запущенные этим менеджером?",
+                "Остановка всех аккаунтов", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer != JOptionPane.YES_OPTION) return;
+        for (Account a : accounts) stop(a);
+        globalStatus.setText("Команда остановки отправлена всем аккаунтам");
     }
 
     private static void launch(Account a) {
