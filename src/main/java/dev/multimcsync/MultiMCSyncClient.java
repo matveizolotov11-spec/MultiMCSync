@@ -5,6 +5,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
@@ -21,6 +22,23 @@ public final class MultiMCSyncClient implements ClientModInitializer {
 
         // Mirror actual GUI input only for container screens (chests, barrels, shulkers, etc.).
         ScreenEvents.BEFORE_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
+            // Followers must not accept local GUI input. Remote events are explicitly allowed
+            // while SyncNetwork replays the leader's click/drag/scroll.
+            ScreenMouseEvents.allowMouseClick(screen).register((s, event) ->
+                !SyncNetwork.isFollower() || SyncNetwork.isApplyingRemoteInput());
+            ScreenMouseEvents.allowMouseRelease(screen).register((s, event) ->
+                !SyncNetwork.isFollower() || SyncNetwork.isApplyingRemoteInput());
+            ScreenMouseEvents.allowMouseDrag(screen).register((s, event, dx, dy) ->
+                !SyncNetwork.isFollower() || SyncNetwork.isApplyingRemoteInput());
+            ScreenMouseEvents.allowMouseScroll(screen).register((s, x, y, dx, dy) ->
+                !SyncNetwork.isFollower() || SyncNetwork.isApplyingRemoteInput());
+            ScreenKeyboardEvents.allowKeyPress(screen).register((s, event) ->
+                !SyncNetwork.isFollower() || SyncNetwork.isApplyingRemoteInput());
+            ScreenKeyboardEvents.allowKeyRelease(screen).register((s, event) ->
+                !SyncNetwork.isFollower() || SyncNetwork.isApplyingRemoteInput());
+            ScreenKeyboardEvents.allowCharType(screen).register((s, event) ->
+                !SyncNetwork.isFollower() || SyncNetwork.isApplyingRemoteInput());
+
             if (!(screen instanceof AbstractContainerScreen<?>)) return;
             ScreenMouseEvents.afterMouseClick(screen).register((s, event, consumed) -> {
                 SyncNetwork.publishScreenInput((byte) 0, s, event.x(), event.y(),
