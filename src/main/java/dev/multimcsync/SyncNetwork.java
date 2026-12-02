@@ -224,7 +224,7 @@ public final class SyncNetwork {
     public static void publishLocalState(Minecraft client) {
         if (!HOST.get() || client.player == null) return;
         // Release mirrored controls whenever this host window is not focused.
-        boolean focused = GLFW.glfwGetWindowAttrib(client.getWindow().getWindow(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
+        boolean focused = GLFW.glfwGetWindowAttrib(GLFW.glfwGetCurrentContext(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
         SyncState state = new SyncState();
         state.yaw = client.player.getYRot();
         state.pitch = client.player.getXRot();
@@ -257,7 +257,7 @@ public final class SyncNetwork {
 
     /** Must be called on the Minecraft client thread. */
     public static void applyPendingState(Minecraft client) {
-        boolean focused = GLFW.glfwGetWindowAttrib(client.getWindow().getWindow(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
+        boolean focused = GLFW.glfwGetWindowAttrib(GLFW.glfwGetCurrentContext(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
         if (!FOLLOWER.get() || client.player == null || client.options == null || focused) {
             if (appliedOnClient && client.options != null) {
                 releaseAll(client.options);
