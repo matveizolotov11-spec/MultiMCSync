@@ -493,9 +493,9 @@ public final class ManagerMain {
                 continue;
             }
             a.windowHandle = info.handle; a.windowBounds = info.bounds;
+            final long expectedHandle = info.handle;
             try {
                 Rectangle b = info.bounds;
-                Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
                 Rectangle clipped = b.intersection(new Rectangle(0, 0,
                         Toolkit.getDefaultToolkit().getScreenSize().width, Toolkit.getDefaultToolkit().getScreenSize().height));
                 if (clipped.width < 40 || clipped.height < 40) continue;
@@ -503,7 +503,7 @@ public final class ManagerMain {
                 Image scaled = shot.getScaledInstance(290, 108, Image.SCALE_FAST);
                 ImageIcon icon = new ImageIcon(scaled);
                 SwingUtilities.invokeLater(() -> {
-                    if (a.preview != null && a.windowHandle == info.handle) {
+                    if (a.preview != null && a.windowHandle == expectedHandle) {
                         a.preview.setText(""); a.preview.setIcon(icon);
                     }
                 });
