@@ -35,6 +35,7 @@ public final class SyncNetwork {
     private static volatile ServerSocket server;
     private static volatile Socket followerSocket;
     private static volatile boolean appliedOnClient;
+    private static volatile boolean applyingRemoteInput;
 
     private static final CopyOnWriteArrayList<Peer> peers = new CopyOnWriteArrayList<>();
     private static final ConcurrentLinkedQueue<ForwardedMessage> incomingMessages = new ConcurrentLinkedQueue<>();
@@ -50,6 +51,7 @@ public final class SyncNetwork {
     public static boolean isHost() { return HOST.get(); }
     public static boolean isFollower() { return FOLLOWER.get(); }
     public static int followerCount() { return peers.size(); }
+    public static boolean isApplyingRemoteInput() { return applyingRemoteInput; }
 
     /** Starts background discovery in every game instance. Followers join automatically once a host appears. */
     public static void startAutoDiscovery() {
@@ -305,19 +307,24 @@ public final class SyncNetwork {
         Screen screen = client.gui.screen();
         if (!(screen instanceof AbstractContainerScreen<?>)) return;
         ScreenInput input;
-        while ((input = incomingScreenInputs.poll()) != null) {
-            double x = input.x * screen.width;
-            double y = input.y * screen.height;
-            MouseButtonEvent event = new MouseButtonEvent(x, y,
-                new MouseButtonInfo(input.button, input.modifiers));
-            switch (input.action) {
-                case MOUSE_CLICK -> screen.mouseClicked(event, false);
-                case MOUSE_RELEASE -> screen.mouseReleased(event);
-                case MOUSE_DRAG -> screen.mouseDragged(event,
-                    input.dx * screen.width, input.dy * screen.height);
-                case MOUSE_SCROLL -> screen.mouseScrolled(x, y, input.dx, input.dy);
-                default -> { }
+        applyingRemoteInput = true;
+        try {
+            while ((input = incomingScreenInputs.poll()) != null) {
+                double x = input.x * screen.width;
+                double y = input.y * screen.height;
+                MouseButtonEvent event = new MouseButtonEvent(x, y,
+                    new MouseButtonInfo(input.button, input.modifiers));
+                switch (input.action) {
+                    case MOUSE_CLICK -> screen.mouseClicked(event, false);
+                    case MOUSE_RELEASE -> screen.mouseReleased(event);
+                    case MOUSE_DRAG -> screen.mouseDragged(event,
+                        input.dx * screen.width, input.dy * screen.height);
+                    case MOUSE_SCROLL -> screen.mouseScrolled(x, y, input.dx, input.dy);
+                    default -> { }
+                }
             }
+        } finally {
+            applyingRemoteInput = false;
         }
     }
 
