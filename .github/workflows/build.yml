@@ -3,6 +3,8 @@ name: Build MultiMCSync
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -23,7 +25,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.5.1'
-      - name: Build mod
+      - name: Build mod and desktop manager
         run: gradle --no-daemon clean build
       - name: Upload JAR artifact
         uses: actions/upload-artifact@v4
@@ -32,9 +34,10 @@ jobs:
           path: build/libs/*.jar
           if-no-files-found: error
       - name: Publish GitHub release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "build-"$GITHUB_RUN_NUMBER build/libs/*.jar \
             --title "MultiMCSync 26.2 build "$GITHUB_RUN_NUMBER \
-            --notes "Automated build for Minecraft 26.2 / Fabric."
+            --notes "Automated build for Minecraft 26.2 / Fabric, including standalone desktop manager."
