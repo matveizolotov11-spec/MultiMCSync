@@ -302,6 +302,10 @@ public final class SyncNetwork {
         hold(options.keyJump, state, "jump");
         hold(options.keyShift, state, "sneak");
         hold(options.keySprint, state, "sprint");
+        // Vanilla starts an attack from KeyMapping's click counter, not only
+        // from isDown(). Mirror the rising edge as a click and keep the key held
+        // so continuous mining/attacking continues on the follower.
+        clickOnPress(options.keyAttack, state, "attack");
         hold(options.keyAttack, state, "attack");
         hold(options.keyUse, state, "use");
         clickOnPress(options.keyInventory, state, "inventory");
