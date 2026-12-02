@@ -1,26 +1,50 @@
-# MultiMCSync — Minecraft 26.2 Fabric
+# MultiMCSync — Minecraft 26.2 / Fabric
 
-Client-side input synchronization between Minecraft instances running on the same computer.
+Проект состоит из Fabric-мода для синхронизации действий нескольких локальных клиентов и отдельного настольного менеджера.
 
-## Controls
+## Desktop Manager
 
-1. Start the main Minecraft instance and join a world/server.
-2. Press F6 in the main instance. It becomes the host.
-3. Start each additional Minecraft instance, join the same server, and press F6 in each one. They connect as followers.
-4. Press F6 again in an instance to stop synchronization for that instance.
+Менеджер запускается из того же JAR:
 
-The host sends its view direction and these controls to followers: WASD, jump, sneak, sprint, attack, use item, inventory, drop, and hotbar slots 1–9.
+    java -jar MultiMCSync-0.1.0.jar
 
-## Important
+В менеджере:
+- 55 слотов аккаунтов, по 6 карточек на странице (10 страниц).
+- Отдельный ник для каждого аккаунта.
+- Настройка пути к Legacy Launcher, версии игры и папки экземпляров.
+- Запуск одного аккаунта или всех шести на текущей странице.
+- Остановка процессов, запущенных менеджером.
+- Настройки и ники сохраняются в %APPDATA%/MultiMCSync/manager.properties.
 
-- Log in manually in every Minecraft instance. This mod does not handle passwords, account creation, or CAPTCHA.
-- The connection listens only on 127.0.0.1 and is not exposed to the network.
-- Outgoing chat messages and commands from the host are forwarded to connected followers. Each follower sends them using its own logged-in account. Mouse cursor movement and GUI clicks are not synchronized.
-- Join the same server/world manually in every instance before enabling sync.
-- Start the host before enabling followers.
-- Target: Minecraft 26.2, Fabric Loader 0.19.3, Fabric API 0.161.0+26.2, Java 25.
+Для Legacy Launcher используются документированные параметры --directory, --username, --usertype plain, --version, --window, --fullscreen false и --launch. Каждый аккаунт получает отдельную папку игры account-01 … account-55, чтобы игровые данные разных клиентов не конфликтовали.
 
-GitHub Actions builds the JAR on every push to main and publishes it in Releases.
+### Первоначальная настройка
 
+1. Установи Legacy Launcher и Fabric 26.2.
+2. В менеджере укажи путь к Legacy Launcher EXE.
+3. Укажи точное имя профиля Fabric 26.2, которое Legacy Launcher показывает в списке версий.
+4. Выбери папку, в которой менеджер создаст папки аккаунтов.
+5. Чтобы мод автоматически копировался в новые папки, создай внутри выбранной папки каталог mods-template и положи туда JAR MultiMCSync и нужные моды.
+6. При первом запуске каждого аккаунта проверь установку Fabric в его отдельной папке игры и пройди необходимые экраны лаунчера вручную.
 
-Build automation was added in `.github/workflows/build.yml`.
+Менеджер передаёт ник как offline/plain username. Он не хранит пароли, не обходит авторизацию и CAPTCHA. Вход на сервер и прохождение проверок выполняются вручную.
+
+**Ограничение текущей версии менеджера:** карточки пока показывают состояние процесса и заглушку вместо встроенного живого видеопревью окна Minecraft. Игровые окна открываются отдельно. Встроенный просмотр/переключение окон — следующий этап разработки, это не следует путать с уже работающей функцией.
+
+## Синхронизация в игре
+
+1. Запусти главный аккаунт и зайди на сервер.
+2. Нажми F6 в главном окне — оно станет ведущим.
+3. Запусти остальные аккаунты, войди на тот же сервер. Остальные экземпляры с модом автоматически подключаются к ведущему по localhost.
+4. Нажми F6 в ведущем окне повторно, чтобы выключить синхронизацию.
+
+Ведущий передаёт направление взгляда, WASD, прыжок, приседание, спринт, атаку, использование предмета, инвентарь, выбрасывание предмета и выбор слотов хотбара. Также передаются сообщения/команды и события мыши в контейнерных экранах.
+
+## Важно
+
+- Подключение синхронизации использует только 127.0.0.1 и не открывает порт для внешней сети.
+- Каждый экземпляр должен зайти на тот же сервер самостоятельно.
+- Для 55 полноценных клиентов нужны значительные ресурсы CPU, RAM и GPU; количество слотов в менеджере не означает, что любой компьютер сможет одновременно плавно запустить 55 игр.
+- Java 25, Minecraft 26.2, Fabric Loader 0.19.3, Fabric API 0.161.0+26.2.
+
+GitHub Actions собирает JAR при обновлении main.
