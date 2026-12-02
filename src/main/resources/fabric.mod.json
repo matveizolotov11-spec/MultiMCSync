@@ -3,7 +3,7 @@
   "id": "multimcsync",
   "version": "${version}",
   "name": "MultiMCSync",
-  "description": "Client-side multi-instance input synchronization prototype for Minecraft 26.2.",
+  "description": "Minecraft 26.2 client synchronization with a standalone multi-instance manager.",
   "environment": "client",
   "entrypoints": {
     "client": [
