@@ -4,6 +4,7 @@ import javax.swing.*;
 import javax.swing.border.*;
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -34,6 +35,13 @@ public final class ManagerMain {
     private static JTextField versionField;
     private static JTextField rootField;
     private static int page = 0;
+    private static final ScheduledExecutorService PREVIEW_WORKER = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "MultiMCSync-Window-Preview"); t.setDaemon(true); return t;
+    });
+    private static final class WindowInfo {
+        final long handle; final Rectangle bounds;
+        WindowInfo(long handle, Rectangle bounds) { this.handle = handle; this.bounds = bounds; }
+    }
 
     private static final class Account {
         final int index;
@@ -41,7 +49,10 @@ public final class ManagerMain {
         Process launcher;
         final Set<ProcessHandle> children = ConcurrentHashMap.newKeySet();
         JLabel status;
+        JLabel preview;
         JTextField nickField;
+        volatile long windowHandle;
+        volatile Rectangle windowBounds;
         Account(int index) {
             this.index = index;
             this.nick = config.getProperty("account." + (index + 1), String.format("Player%02d", index + 1));
@@ -129,6 +140,7 @@ public final class ManagerMain {
         renderPage();
         frame.setVisible(true);
         new javax.swing.Timer(1000, e -> refreshStatuses()).start();
+        PREVIEW_WORKER.scheduleWithFixedDelay(ManagerMain::refreshWindowPreviews, 1500, 1800, TimeUnit.MILLISECONDS);
     }
 
     private static JPanel buildSettings() {
@@ -214,22 +226,14 @@ public final class ManagerMain {
         a.status.setFont(new Font("Segoe UI", Font.PLAIN, 11));
         top.add(id, BorderLayout.WEST); top.add(a.status, BorderLayout.EAST);
 
-        JPanel preview = new JPanel(new GridBagLayout());
-        preview.setBackground(new Color(18, 25, 35));
-        preview.setBorder(new LineBorder(new Color(45, 57, 74), 1, true));
-        preview.setPreferredSize(new Dimension(300, 116));
-        JPanel placeholder = new JPanel(); placeholder.setOpaque(false);
-        placeholder.setLayout(new BoxLayout(placeholder, BoxLayout.Y_AXIS));
-        JLabel monitor = new JLabel("▣"); monitor.setAlignmentX(Component.CENTER_ALIGNMENT);
-        monitor.setForeground(new Color(113, 143, 183)); monitor.setFont(new Font("Segoe UI Symbol", Font.PLAIN, 30));
-        JLabel previewText = new JLabel("Окно Minecraft");
-        previewText.setAlignmentX(Component.CENTER_ALIGNMENT); previewText.setForeground(new Color(179, 192, 211));
-        previewText.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        JLabel previewSub = new JLabel("Предпросмотр будет подключён отдельно");
-        previewSub.setAlignmentX(Component.CENTER_ALIGNMENT); previewSub.setForeground(MUTED);
-        previewSub.setFont(new Font("Segoe UI", Font.PLAIN, 10));
-        placeholder.add(monitor); placeholder.add(previewText); placeholder.add(Box.createVerticalStrut(3)); placeholder.add(previewSub);
-        preview.add(placeholder);
+        JPanel previewPanel = new JPanel(new BorderLayout());
+        previewPanel.setBackground(new Color(18, 25, 35));
+        previewPanel.setBorder(new LineBorder(new Color(45, 57, 74), 1, true));
+        previewPanel.setPreferredSize(new Dimension(300, 116));
+        a.preview = new JLabel("Окно Minecraft не найдено", SwingConstants.CENTER);
+        a.preview.setForeground(new Color(179, 192, 211));
+        a.preview.setFont(new Font("Segoe UI", Font.PLAIN, 11));
+        previewPanel.add(a.preview, BorderLayout.CENTER);
 
         JPanel nickRow = new JPanel(new BorderLayout(8, 0)); nickRow.setOpaque(false);
         JLabel nickLabel = new JLabel("Ник"); nickLabel.setForeground(MUTED);
@@ -239,12 +243,14 @@ public final class ManagerMain {
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 7, 0)); actions.setOpaque(false);
         JButton launch = button("Запустить", ACCENT);
+        JButton focus = button("Открыть окно", new Color(61, 93, 132));
         JButton stop = button("Остановить", new Color(133, 62, 69));
         launch.addActionListener(e -> { saveNick(a); launch(a); });
+        focus.addActionListener(e -> focusAccount(a));
         stop.addActionListener(e -> stop(a));
-        actions.add(launch); actions.add(stop);
+        actions.add(launch); actions.add(focus); actions.add(stop);
 
-        p.add(top, BorderLayout.NORTH); p.add(preview, BorderLayout.CENTER);
+        p.add(top, BorderLayout.NORTH); p.add(previewPanel, BorderLayout.CENTER);
         JPanel bottom = new JPanel(); bottom.setOpaque(false); bottom.setLayout(new BoxLayout(bottom, BoxLayout.Y_AXIS));
         bottom.add(nickRow); bottom.add(Box.createVerticalStrut(8)); bottom.add(actions);
         p.add(bottom, BorderLayout.SOUTH);
@@ -427,6 +433,96 @@ public final class ManagerMain {
         a.children.clear();
         a.launcher = null;
         updateStatus(a);
+    }
+
+    /** Finds the native Minecraft windows belonging to processes started by this manager. */
+    private static Map<Integer, WindowInfo> findMinecraftWindows() {
+        Map<Integer, WindowInfo> found = new HashMap<>();
+        if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) return found;
+        Set<Long> pids = new TreeSet<>();
+        for (Account a : accounts) {
+            if (a.launcher != null) pids.add(a.launcher.pid());
+            for (ProcessHandle child : a.children) if (child.isAlive()) pids.add(child.pid());
+            if (a.launcher != null && a.launcher.isAlive())
+                a.launcher.toHandle().descendants().forEach(ph -> pids.add(ph.pid()));
+        }
+        if (pids.isEmpty()) return found;
+        String idList = String.join(",", pids.stream().map(String::valueOf).toList());
+        String script = "$src='using System;using System.Runtime.InteropServices;public class MCSyncWin{[StructLayout(LayoutKind.Sequential)]public struct R{public int L,T,Rt,B;}[DllImport(\"user32.dll\")]public static extern bool GetWindowRect(IntPtr h,out R r);}';"
+                + "Add-Type -TypeDefinition $src; $ids=@(" + idList + "); "
+                + "Get-Process -ErrorAction SilentlyContinue | Where-Object {$ids -contains $_.Id -and $_.MainWindowHandle -ne 0} | "
+                + "ForEach-Object {$r=New-Object 'MCSyncWin+R'; [MCSyncWin]::GetWindowRect($_.MainWindowHandle,[ref]$r)|Out-Null; "
+                + "Write-Output ($_.Id.ToString()+'|'+$_.MainWindowHandle.ToInt64()+'|'+$r.L+'|'+$r.T+'|'+$r.Rt+'|'+$r.B)}";
+        try {
+            Process ps = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
+                    .redirectErrorStream(true).start();
+            if (!ps.waitFor(3, TimeUnit.SECONDS)) { ps.destroyForcibly(); return found; }
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(ps.getInputStream()))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    String[] v = line.trim().split("\\|");
+                    if (v.length != 6) continue;
+                    try {
+                        int pid = Integer.parseInt(v[0]); long hwnd = Long.parseLong(v[1]);
+                        int left = Integer.parseInt(v[2]), top = Integer.parseInt(v[3]);
+                        int right = Integer.parseInt(v[4]), bottom = Integer.parseInt(v[5]);
+                        if (right > left && bottom > top) found.put(pid, new WindowInfo(hwnd, new Rectangle(left, top, right-left, bottom-top)));
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        } catch (Exception ignored) {}
+        return found;
+    }
+
+    private static void refreshWindowPreviews() {
+        Map<Integer, WindowInfo> windows = findMinecraftWindows();
+        for (Account a : accounts) {
+            if (a.preview == null) continue;
+            WindowInfo info = null;
+            Set<Long> ids = new HashSet<>();
+            if (a.launcher != null) ids.add(a.launcher.pid());
+            for (ProcessHandle child : a.children) if (child.isAlive()) ids.add(child.pid());
+            if (a.launcher != null && a.launcher.isAlive())
+                a.launcher.toHandle().descendants().forEach(ph -> ids.add(ph.pid()));
+            for (Long pid : ids) { info = windows.get(pid.intValue()); if (info != null) break; }
+            if (info == null) {
+                a.windowHandle = 0; a.windowBounds = null;
+                SwingUtilities.invokeLater(() -> {
+                    if (a.preview != null && a.windowHandle == 0) { a.preview.setIcon(null); a.preview.setText(a.running() ? "Окно ещё загружается…" : "Не запущен"); }
+                });
+                continue;
+            }
+            a.windowHandle = info.handle; a.windowBounds = info.bounds;
+            try {
+                Rectangle b = info.bounds;
+                Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+                Rectangle clipped = b.intersection(new Rectangle(0, 0,
+                        Toolkit.getDefaultToolkit().getScreenSize().width, Toolkit.getDefaultToolkit().getScreenSize().height));
+                if (clipped.width < 40 || clipped.height < 40) continue;
+                BufferedImage shot = new Robot().createScreenCapture(clipped);
+                Image scaled = shot.getScaledInstance(290, 108, Image.SCALE_FAST);
+                ImageIcon icon = new ImageIcon(scaled);
+                SwingUtilities.invokeLater(() -> {
+                    if (a.preview != null && a.windowHandle == info.handle) {
+                        a.preview.setText(""); a.preview.setIcon(icon);
+                    }
+                });
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private static void focusAccount(Account a) {
+        long hwnd = a.windowHandle;
+        if (hwnd == 0) {
+            JOptionPane.showMessageDialog(frame, "Окно Minecraft ещё не найдено. Подожди загрузки клиента.",
+                    "Окно не найдено", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        String script = "Add-Type -Name MCSyncFocus -Namespace Native -MemberDefinition '[System.Runtime.InteropServices.DllImport(\"user32.dll\")] public static extern bool ShowWindow(System.IntPtr hWnd,int nCmdShow); [System.Runtime.InteropServices.DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(System.IntPtr hWnd);'; "
+                + "[Native.MCSyncFocus]::ShowWindow([IntPtr]" + hwnd + ",9)|Out-Null; "
+                + "[Native.MCSyncFocus]::SetForegroundWindow([IntPtr]" + hwnd + ")|Out-Null";
+        try { new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).start(); }
+        catch (IOException ex) { JOptionPane.showMessageDialog(frame, ex.getMessage(), "Не удалось переключить окно", JOptionPane.ERROR_MESSAGE); }
     }
 
     private static void refreshStatuses() {
