@@ -306,13 +306,18 @@ public final class ManagerMain {
 
     private static void launchCurrentPage() {
         saveVisibleNicks();
-        for (int i = page * PAGE_SIZE; i < Math.min((page + 1) * PAGE_SIZE, ACCOUNT_COUNT); i++) {
-            Account a = accounts[i];
-            if (!a.running()) {
-                launch(a);
-                try { Thread.sleep(1200); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); break; }
+        final int end = Math.min((page + 1) * PAGE_SIZE, ACCOUNT_COUNT);
+        final int[] cursor = {page * PAGE_SIZE};
+        javax.swing.Timer timer = new javax.swing.Timer(1200, null);
+        timer.addActionListener(event -> {
+            while (cursor[0] < end) {
+                Account a = accounts[cursor[0]++];
+                if (!a.running()) { launch(a); return; }
             }
-        }
+            timer.stop();
+        });
+        timer.setInitialDelay(0);
+        timer.start();
     }
 
     private static void launch(Account a) {
@@ -330,11 +335,14 @@ public final class ManagerMain {
             Path root = Path.of(rootField.getText().trim()).toAbsolutePath();
             Path gameDir = root.resolve(String.format("account-%02d", a.index + 1));
             Files.createDirectories(gameDir);
+            Path settingsFile = root.resolve("launcher-settings").resolve(String.format("account-%02d.json", a.index + 1));
+            Files.createDirectories(settingsFile.getParent());
             Path modsSource = root.resolve("mods-template");
             if (Files.isDirectory(modsSource)) copyMods(modsSource, gameDir.resolve("mods"));
 
             List<String> cmd = new ArrayList<>();
             cmd.add(exe);
+            cmd.add("--settings"); cmd.add(settingsFile.toString());
             cmd.add("--directory"); cmd.add(gameDir.toString());
             cmd.add("--username"); cmd.add(a.nick);
             cmd.add("--usertype"); cmd.add("plain");
